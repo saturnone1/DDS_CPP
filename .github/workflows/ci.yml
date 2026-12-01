@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Compile the SDK-independent status header
+        run: printf '#include "dds_cpp/transport/ClientStatus.hpp"\n' | c++ -std=c++20 -Icore/include -x c++ -fsyntax-only -
+
+  ci-gate:
+    name: CI Gate
+    if: ${{ always() }}
+    needs: [verify]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all CI jobs to pass
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || contains(needs.*.result, 'skipped') }}
+        run: exit 1
+
+  vendor-build:
+    name: Internal DDS build
+    if: github.event_name == 'workflow_dispatch' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: [self-hosted, Windows, X64, dds-validation]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: saturnone1/DDSClient
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: DDSCPP
+          persist-credentials: false
+      - name: Verify and build approved DDS checkout
+        shell: pwsh
+        run: |
+          ./build.ps1 -Doctor
+          ./build.ps1 -Target Windows
